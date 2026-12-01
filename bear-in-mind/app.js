@@ -346,8 +346,11 @@ function dialog({ title, text, ok, paras, cancel, accent, welcome }) {
 // (licensing.rs says how). Windows is a paid app and none of this runs there.
 // ---------------------------------------------------------------------------
 // 15, not 7: Google's closed test runs 14 days, and a 7-day trial would lock the
-// testers out halfway through it.
-const TRIAL_DAYS = 15; // MUST match TRIAL_MS in licensing.rs
+// testers out halfway through it. The AppGallery build (Rust's huawei plugin
+// sets __BIM_STORE__) has 7, with HUAWEI IAP in place of Google Play.
+const isHuawei = isAndroid && window.__BIM_STORE__ === "huawei";
+const STORE_NAME = isHuawei ? "AppGallery" : "Google Play";
+const TRIAL_DAYS = isHuawei ? 7 : 15; // MUST match TRIAL_MS in licensing.rs
 const DAY_MS = 86400000;
 const APP_NAME = "Bear in Mind";
 // What stops when the trial ends, in the user's words: exactly what the
@@ -357,11 +360,11 @@ const STOPS = "adding, ticking and changing items";
 
 // The same strings are defined in licensing.rs; keep the two identical.
 const STORE_UNREACHABLE =
-  "Can't connect to Google Play. Check your internet connection and try again.";
+  "Can't connect to " + STORE_NAME + ". Check your internet connection and try again.";
 const NOT_STORE_BUILD = "Purchases only work in the Google Play version of Bear in Mind.";
 const TRIAL_ENDED = "Your free trial has ended. Buy Bear in Mind to keep using it.";
 const CANCEL_NOTE = "Purchase canceled.";
-const PENDING_TEXT = "Your purchase is waiting for Google Play";
+const PENDING_TEXT = "Your purchase is waiting for " + STORE_NAME;
 
 // Shows the screens without Play, e.g. on Windows. In the console:
 //   localStorage.setItem("bim_dev_license", "start")   (or "trial", "expired",
@@ -546,7 +549,7 @@ function renderCard() {
   // The start screen's timeline already says what it costs after the trial.
   $("licFine").textContent = start
     ? "Nothing is charged automatically."
-    : "One payment through Google Play. No subscription.";
+    : "One payment through " + STORE_NAME + ". No subscription.";
 
   $("licRestore").disabled = busy;
   // Only the offer has a way out. The start screen and the ended trial do not.
@@ -641,7 +644,7 @@ async function restoreUnlock() {
       // the cache's.
       owned = await invoke("iap_restore");
     }
-    msg = owned ? ["Purchase restored.", true] : ["No purchase found for this Google account.", true];
+    msg = owned ? ["Purchase restored.", true] : [isHuawei ? "No purchase found for this HUAWEI ID." : "No purchase found for this Google account.", true];
   } catch (e) {
     msg = isUserCancel(e) ? [CANCEL_NOTE, true] : [STORE_UNREACHABLE, false];
   }
@@ -3173,6 +3176,8 @@ const SUPPORT_BUTTONS = {
   btnDiscussions: FOOTER_URLS.linkFeedback,
   btnFeature: FOOTER_URLS.linkFeature,
   btnPrivacy: FOOTER_URLS.linkPrivacy,
+  // AppGallery Connect Service Agreement 3.4: terms of use inside the app.
+  btnTerms: "https://eeriegoesd.com/terms/bear-in-mind/",
   btnCoffee: FOOTER_URLS.linkCoffee,
 };
 
