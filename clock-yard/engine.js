@@ -12,10 +12,10 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
   // ---------------------------------------------------------------- durations
-  // A duration is kept as its parts ({ mo, d, h, m, s }) so "3 months" means
-  // three calendar months from the moment the timer starts.
+  // A duration is kept as its parts ({ y, mo, d, h, m, s }) so "3 months"
+  // means three calendar months from the moment the timer starts.
   const UNIT_KEYS = {
-    full: ["mo", "d", "h", "m", "s"],
+    full: ["y", "mo", "d", "h", "m", "s"],
     dhms: ["d", "h", "m", "s"],
     hms: ["h", "m", "s"],
     ms: ["m", "s"],
@@ -29,17 +29,18 @@
 
   function dur(o) {
     o = o || {};
-    return { mo: num(o.mo), d: num(o.d), h: num(o.h), m: num(o.m), s: num(o.s) };
+    return { y: num(o.y), mo: num(o.mo), d: num(o.d), h: num(o.h), m: num(o.m), s: num(o.s) };
   }
 
   function addDur(from, d) {
     const p = dur(d);
     let t = from;
-    if (p.mo) {
+    if (p.y || p.mo) {
       const date = new Date(from);
       const day = date.getDate();
-      date.setMonth(date.getMonth() + p.mo);
-      // 31 January plus one month is the last day of February, not 3 March.
+      date.setMonth(date.getMonth() + p.y * 12 + p.mo);
+      // 31 January plus one month is the last day of February, not 3 March,
+      // and 29 February plus a year is 28 February.
       if (date.getDate() < day) date.setDate(0);
       t = date.getTime();
     }
@@ -53,14 +54,14 @@
 
   function isZero(d) {
     const p = dur(d);
-    return !(p.mo || p.d || p.h || p.m || p.s);
+    return !(p.y || p.mo || p.d || p.h || p.m || p.s);
   }
 
   // Milliseconds back into parts, for the units an element counts in.
   function fromMs(ms, units) {
     let s = Math.max(0, Math.round(ms / SEC));
     const keys = UNIT_KEYS[units] || UNIT_KEYS.dhms;
-    const out = { mo: 0, d: 0, h: 0, m: 0, s: 0 };
+    const out = { y: 0, mo: 0, d: 0, h: 0, m: 0, s: 0 };
     if (keys.includes("d")) { out.d = Math.floor(s / 86400); s -= out.d * 86400; }
     if (keys.includes("h")) { out.h = Math.floor(s / 3600); s -= out.h * 3600; }
     if (keys.includes("m")) { out.m = Math.floor(s / 60); s -= out.m * 60; }
@@ -75,6 +76,7 @@
   function describe(d) {
     const p = dur(d);
     const parts = [];
+    if (p.y) parts.push(plural(p.y, "year", "years"));
     if (p.mo) parts.push(plural(p.mo, "month", "months"));
     if (p.d) parts.push(plural(p.d, "day", "days"));
     if (p.h) parts.push(plural(p.h, "hour", "hours"));
@@ -94,8 +96,23 @@
   }
 
   // Time left on a countdown: rounded up, so it reads 00:01 until it is done.
+  // A month or more left shows calendar years and months first, then days:
+  // "1y 2mo 04:00:00", "3mo 12d 04:00:00". Parts at zero are left out.
   function fmtLeft(ms) {
-    const t = splitSec(Math.ceil(Math.max(0, ms) / SEC));
+    const sec = Math.ceil(Math.max(0, ms) / SEC);
+    const t = splitSec(sec);
+    if (t.d >= 28) {
+      const now = Date.now();
+      const end = now + sec * SEC;
+      let y = 0, mo = 0;
+      while (addDur(now, { y: y + 1 }) <= end) y++;
+      while (addDur(now, { y, mo: mo + 1 }) <= end) mo++;
+      if (y || mo) {
+        const r = splitSec(Math.round((end - addDur(now, { y, mo })) / SEC));
+        const head = [y && y + "y", mo && mo + "mo", r.d && r.d + "d"].filter(Boolean).join(" ");
+        return `${head} ${pad(r.h)}:${pad(r.m)}:${pad(r.s)}`;
+      }
+    }
     if (t.d) return `${t.d}d ${pad(t.h)}:${pad(t.m)}:${pad(t.s)}`;
     if (t.h) return `${t.h}:${pad(t.m)}:${pad(t.s)}`;
     return `${pad(t.m)}:${pad(t.s)}`;

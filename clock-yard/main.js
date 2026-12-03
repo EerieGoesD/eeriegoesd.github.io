@@ -90,8 +90,11 @@
 
   const nameOf = (el) => (el && el.name.trim()) || (el ? E.TYPES[el.type].label : "");
   // Google Play's trial is 15 days, so it outlasts Play's 14-day closed test.
+  // The AppGallery build (Rust's huawei plugin sets __CY_STORE__) has 7.
   // MUST match TRIAL_MS in licensing.rs for each store.
-  const TRIAL_DAYS = isAndroid ? 15 : 7;
+  const isHuawei = isAndroid && window.__CY_STORE__ === "huawei";
+  const STORE_NAME = isHuawei ? "AppGallery" : isAndroid ? "Google Play" : "the App Store";
+  const TRIAL_DAYS = isAndroid && !isHuawei ? 15 : 7;
 
   // ------------------------------------------------------------------- theme
   function currentTheme() {
@@ -166,6 +169,10 @@
     feature: "https://support.eeriegoesd.com/suggest-feature/clock-yard",
     // The footer's coffee link on Windows; a row in Settings on Android.
     coffee: "https://buymeacoffee.com/eeriegoesd",
+    // AppGallery Review Guidelines 7.1: an in-app link to the privacy policy.
+    privacy: "https://eeriegoesd.com/privacy-policy/clock-yard/",
+    // AppGallery Connect Service Agreement 3.4: terms of use inside the app.
+    terms: "https://eeriegoesd.com/terms/clock-yard/",
   };
   function openUrl(url) {
     if (TAURI) invoke("open_url", { url }).catch((e) => showError("Couldn't open the link. " + errText(e)));
@@ -1663,17 +1670,20 @@
   }
 
   // ------------------------------------------------------------ form parts
-  const UNIT_LABEL = { mo: "Months", d: "Days", h: "Hours", m: "Min", s: "Sec" };
+  const UNIT_LABEL = { y: "Years", mo: "Months", d: "Days", h: "Hours", m: "Min", s: "Sec" };
+  // A countdown's time ("full") is two rows of three, so six boxes never
+  // squeeze onto one line: Hours, Min, Sec always, and Years, Months, Days
+  // above them once the time needs them (a button opens that row).
   function durInput(units, value, onChange) {
     const keys = E.UNIT_KEYS[units] || E.UNIT_KEYS.full;
-    const wrap = h("div", { class: "dur", style: `grid-template-columns: repeat(${keys.length}, minmax(0, 1fr))` });
+    const full = units === "full";
     const inputs = {};
     const get = () => {
       const o = {};
       for (const k of keys) o[k] = Number(inputs[k].value) || 0;
       return E.dur(o);
     };
-    for (const k of keys) {
+    const cell = (k) => {
       const inp = h("input", { class: "num-in", type: "text", inputmode: "numeric", placeholder: "0", "aria-label": UNIT_LABEL[k], autocomplete: "off" });
       inp.addEventListener("input", () => {
         const clean = inp.value.replace(/[^0-9]/g, "").slice(0, 6);
@@ -1682,14 +1692,31 @@
       });
       inp.addEventListener("focus", () => inp.select());
       inputs[k] = inp;
-      wrap.append(h("label", { class: "dur-cell" }, inp, h("span", { text: UNIT_LABEL[k] })));
+      return h("label", { class: "dur-cell" }, inp, h("span", { text: UNIT_LABEL[k] }));
+    };
+    const row = (ks) => h("div", { class: "dur", style: `grid-template-columns: repeat(${ks.length}, minmax(0, 1fr))` }, ks.map(cell));
+    let wrap, showLong = () => {};
+    if (full) {
+      const long = row(["y", "mo", "d"]);
+      const more = h("button", { class: "dur-more", type: "button", text: "Add Days, Months or Years" });
+      wrap = h("div", { class: "dur-stack" }, long, row(["h", "m", "s"]), more);
+      showLong = (on, focus) => {
+        long.hidden = !on;
+        more.hidden = on;
+        if (on && focus) inputs.d.focus();
+      };
+      more.addEventListener("click", () => showLong(true, true));
+    } else {
+      wrap = row(keys);
     }
     const set = (d) => {
       // Anything in a unit this box does not show is carried down.
       const ms = E.durMs(d, 0);
-      const p = keys.includes("mo") ? E.dur(d) : E.fromMs(ms, units);
+      const p = full ? E.dur(d) : E.fromMs(ms, units);
       for (const k of keys) inputs[k].value = p[k] ? String(p[k]) : "";
+      if (full && (p.y || p.mo || p.d)) showLong(true);
     };
+    showLong(false);
     set(value);
     return { node: wrap, get, set };
   }
@@ -2253,7 +2280,8 @@
         h("button", { class: "btn btn-accent", type: "button", text: "Start", onclick: go })),
     ], { kind: "quick" });
     input.node.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-    if (!isIOS) setTimeout(() => input.node.querySelector("input").focus(), 30);
+    // The first box that shows: Years, Months and Days stay hidden until used.
+    if (!isIOS) setTimeout(() => [...input.node.querySelectorAll("input")].find((i) => !i.closest("[hidden]")).focus(), 30);
   }
 
   // ------------------------------------------------------------ the detail
@@ -2535,7 +2563,9 @@
       rows.push(...group("Support",
         tapRow("Report Issue", () => openUrl(LINKS.report), true),
         tapRow("Discussions", () => openUrl(LINKS.discussions), true),
-        tapRow("Feature Request", () => openUrl(LINKS.feature), true)));
+        tapRow("Feature Request", () => openUrl(LINKS.feature), true),
+        isHuawei ? tapRow("Privacy Policy", () => openUrl(LINKS.privacy), true) : null,
+        isHuawei ? tapRow("Terms of Use", () => openUrl(LINKS.terms), true) : null));
     }
     // Android: the footer's donate link, as its own one-row list.
     if (isAndroid) {
@@ -2661,10 +2691,10 @@
   // Apple: 7 days free, then one purchase. Google Play: 15 days free, then one
   // purchase, with no trial bar: the buy page opens by itself once per launch
   // instead (app_related/android/google_app_billing_models.txt).
-  const STORE_UNREACHABLE = `Can't connect to ${isAndroid ? "Google Play" : "the App Store"}. Check your internet connection and try again.`;
+  const STORE_UNREACHABLE = `Can't connect to ${STORE_NAME}. Check your internet connection and try again.`;
   const CANCEL_NOTE = "Purchase canceled.";
-  const NOT_STORE = `Purchases only work in the ${isAndroid ? "Google Play" : "App Store"} version of Clock Yard.`;
-  const PENDING_NOTE = "Your purchase is waiting for Google Play.";
+  const NOT_STORE = `Purchases only work in the ${isAndroid ? STORE_NAME : "App Store"} version of Clock Yard.`;
+  const PENDING_NOTE = `Your purchase is waiting for ${STORE_NAME}.`;
   const LIC = {
     store: (isApple || isAndroid) && !!TAURI, live: false, owned: false, trialStartMs: 0, clockAhead: 0, price: "", screen: null, preview: false,
     // Android: known once the first answer is in, so the start screen never
@@ -2877,7 +2907,7 @@
       todayText = "Every feature, free.";
       afterThat = `${price ? price + " once" : "One payment"} to keep ${WHAT_STOPS}. Not a subscription.`;
       mainLabel = kind === "start" ? "Start Free Trial" : price ? "Unlock for " + price : "Buy Clock Yard";
-      smallText = kind === "start" ? "Nothing is charged automatically." : "One payment through Google Play. No subscription.";
+      smallText = kind === "start" ? "Nothing is charged automatically." : `One payment through ${STORE_NAME}. No subscription.`;
     }
     const intro = [icon, h("h2", { class: "buy-page-title", text: title }), h("p", { class: "buy-page-line", text: line })];
     const steps = kind === "start" ? h("ol", { class: "buy-page-steps" },
@@ -2969,7 +2999,7 @@
       computeAccessAndUI();
       const after = LIC.screen ? buyMsg() : msg;
       if (LIC.owned) showLicenseNote(after, "Purchase restored.");
-      else showLicenseNote(after, isAndroid ? "No purchase found for this Google account." : "No purchase found for this Apple ID.");
+      else showLicenseNote(after, isHuawei ? "No purchase found for this HUAWEI ID." : isAndroid ? "No purchase found for this Google account." : "No purchase found for this Apple ID.");
     } catch (e) {
       if (isUserCancel(e)) showLicenseNote(msg, CANCEL_NOTE);
       else showLicenseError(msg, friendlyStoreError(e));
