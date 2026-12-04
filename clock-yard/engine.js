@@ -241,7 +241,7 @@
   function create(type, name) {
     const el = {
       id: uid(), type, name: name || "", cfg: DEFAULTS[type](), run: { st: "idle" },
-      hist: [], laps: [], results: [], value: 0, created: Date.now(),
+      hist: [], log: [], laps: [], results: [], value: 0, created: Date.now(),
     };
     if (type === "counter") el.value = el.cfg.initial;
     return el;
@@ -253,11 +253,20 @@
     el.cfg = Object.assign(DEFAULTS[el.type](), el.cfg || {});
     if (!el.run || typeof el.run.st !== "string") el.run = { st: "idle" };
     if (!Array.isArray(el.hist)) el.hist = [];
+    if (!Array.isArray(el.log)) el.log = [];
     if (!Array.isArray(el.laps)) el.laps = [];
     if (!Array.isArray(el.results)) el.results = [];
     if (typeof el.value !== "number") el.value = el.type === "counter" ? Number(el.cfg.initial) || 0 : 0;
     if (typeof el.name !== "string") el.name = "";
     return el;
+  }
+
+  // What the user did to a run (started, paused, resumed, skipped, time
+  // added), newest first, shown in History next to the finished runs.
+  function note(el, t, text) {
+    if (!Array.isArray(el.log)) el.log = [];
+    el.log.unshift({ t, text });
+    if (el.log.length > 50) el.log.length = 50;
   }
 
   function pushHist(el, entry) {
@@ -729,6 +738,21 @@
       if (r.st === "running") r.stepEnd = Math.max(now, r.stepEnd + ms);
       else if (r.st === "paused") r.left = Math.max(0, r.left + ms);
     },
+    // Whether there is a next interval to skip to.
+    canSkip(el) {
+      const r = el.run;
+      return ["running", "paused", "waiting"].includes(r.st) && r.i < iv.steps(el).length - 1;
+    },
+    // Straight to the start of the next interval, with no alert. A running
+    // timer runs on, a paused or waiting one stays as it was.
+    skip(el, now) {
+      if (!iv.canSkip(el)) return;
+      const r = el.run;
+      const next = iv.steps(el)[r.i + 1];
+      if (r.st === "running") el.run = { st: "running", i: r.i + 1, stepEnd: now + next.ms, startedAt: r.startedAt };
+      else if (r.st === "paused") el.run = { st: "paused", i: r.i + 1, left: next.ms, startedAt: r.startedAt };
+      else el.run = { st: "waiting", i: r.i + 1, startedAt: r.startedAt };
+    },
     tick(el, now, fire) {
       let r = el.run;
       if (r.st !== "running") return;
@@ -1007,15 +1031,23 @@
       const impl = IMPL[el.type];
       if (!impl) return false;
       if (el.run.st !== "idle") impl.reset(el, now);
-      return impl.start(el, now, opts) !== false;
+      const ok = impl.start(el, now, opts) !== false;
+      if (ok) note(el, now, "Started");
+      return ok;
     },
     pause(el, now) {
       const impl = IMPL[el.type];
-      if (impl) impl.pause(el, now);
+      if (!impl) return;
+      const was = el.run.st;
+      impl.pause(el, now);
+      if (el.run.st !== was) note(el, now, "Paused");
     },
     resume(el, now) {
       const impl = IMPL[el.type];
-      if (impl) impl.resume(el, now);
+      if (!impl) return;
+      const was = el.run.st;
+      impl.resume(el, now);
+      if (el.run.st !== was) note(el, now, was === "waiting" ? "Continued" : "Resumed");
     },
     reset(el, now) {
       if (el.type === "counter") return co.reset(el);
@@ -1024,10 +1056,22 @@
     },
     addTime(el, ms, now) {
       const impl = IMPL[el.type];
-      if (impl && impl.addTime) impl.addTime(el, ms, now);
+      if (!impl || !impl.addTime) return;
+      const live = ["running", "paused", "delay", "done"].includes(el.run.st);
+      impl.addTime(el, ms, now);
+      if (live && ms) note(el, now, (ms > 0 ? "Added " : "Took off ") + describe(fromMs(Math.abs(ms), "dhms")));
     },
     lap(el, now) {
       if (el.type === "stopwatch") sw.lap(el, now);
+    },
+    canSkip(el) {
+      return el.type === "interval" && iv.canSkip(el);
+    },
+    skip(el, now) {
+      if (el.type !== "interval" || !iv.canSkip(el)) return;
+      iv.skip(el, now);
+      const s = iv.steps(el)[el.run.i];
+      note(el, now, "Skipped to " + (s ? iv.label(s) : "the next interval"));
     },
     count(el, dir, now, fire) {
       if (el.type === "counter") co.step(el, dir, now, fire);

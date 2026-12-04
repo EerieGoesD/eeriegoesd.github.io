@@ -57,6 +57,7 @@
     pause: '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.2" fill="currentColor"/></svg>',
     reset: svg('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4v4.5H8"/>', 20, ' stroke-width="2.2"'),
     lap: svg('<path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6"/>', 19),
+    skip: svg('<path d="M6 5.5l9.5 6.5L6 18.5z" fill="currentColor"/><path d="M18 5v14"/>', 18, ' stroke-width="2.4"'),
     plus: svg('<path d="M12 5v14M5 12h14"/>', 19, ' stroke-width="2.4"'),
     minus: svg('<path d="M5 12h14"/>', 19, ' stroke-width="2.4"'),
     edit: svg('<path d="M16.2 4.3a2.1 2.1 0 0 1 3 3L8.4 18.1 4 19.5l1.4-4.4z"/><path d="M14.3 6.2l3 3"/>', 20, ' stroke-width="1.9"'),
@@ -1013,6 +1014,8 @@
     else cardCache.set(el.id, { el, sig, node, face: faces.get(el.id) });
     return node;
   }
+  // Movement made in code; the stylesheet turns off the rest itself.
+  const motionOK = () => !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
   function slideFrom(node, was) {
     if (!was || !node.animate) return;
     const now = node.getBoundingClientRect();
@@ -1028,9 +1031,9 @@
     return view === "grid" ? circleCard(el) : rowCard(el);
   }
 
-  function ctlBtn(icon, label, onClick, cls) {
+  function ctlBtn(icon, label, onClick, cls, disabled) {
     return h("button", {
-      class: "ctl" + (cls ? " " + cls : ""), type: "button", title: label, "aria-label": label, html: icon,
+      class: "ctl" + (cls ? " " + cls : ""), type: "button", title: label, "aria-label": label, html: icon, disabled,
       onclick: (e) => { e.stopPropagation(); onClick(e); },
     });
   }
@@ -1054,6 +1057,11 @@
       else if (st === "paused") out.push(ctlBtn(I.reset, "Reset", () => askReset(el)));
     } else if (st !== "idle" && (where === "row" || st === "paused" || st === "done" || st === "waiting")) {
       out.push(ctlBtn(I.reset, "Reset", () => askReset(el)));
+    }
+    // An interval timer under way skips to its next interval; greyed on the
+    // last one, so the buttons keep their places.
+    if (el.type === "interval" && (st === "running" || st === "paused" || st === "waiting")) {
+      out.push(ctlBtn(I.skip, "Skip to the next interval", () => act(el, "skip"), "", !E.canSkip(el)));
     }
     out.push(primBtn);
     return out;
@@ -1240,7 +1248,7 @@
       const off = (RING_C * (1 - p)).toFixed(2);
       if (f.off !== off) { f.ring.setAttribute("stroke-dashoffset", off); f.ring.classList.toggle("zero", p <= 0.0005); f.off = off; }
     }
-    const st = E.status(el) + "|" + el.cfg.mode;
+    const st = E.status(el) + "|" + el.cfg.mode + "|" + (el.type === "interval" ? E.canSkip(el) : "");
     if (f.root && f.stKey !== st) {
       f.stKey = st;
       f.root.dataset.st = E.status(el);
@@ -1300,6 +1308,12 @@
       case "lap":
         E.lap(el, now);
         break;
+      case "skip":
+        E.skip(el, now);
+        dismissRing(el.id);
+        afterChange();
+        skipMotion(el);
+        return;
       case "add":
         E.addTime(el, arg, now);
         if (arg > 0) dismissRing(el.id);
@@ -1310,6 +1324,19 @@
         break;
     }
     afterChange();
+  }
+
+  // After a skip the time and the interval's name come in fresh, on the card
+  // and on the timer's own screen.
+  function skipMotion(el) {
+    if (!motionOK()) return;
+    const list = [faces.get(el.id), detail && detail.el.id === el.id ? detail : null].filter(Boolean);
+    for (const f of list) {
+      for (const n of [f.time, f.sub]) {
+        if (n && n.animate) n.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
+          { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)" });
+      }
+    }
   }
 
   function afterChange() {
@@ -1700,24 +1727,33 @@
       const long = row(["y", "mo", "d"]);
       const more = h("button", { class: "dur-more", type: "button", text: "Add Days, Months or Years" });
       wrap = h("div", { class: "dur-stack" }, long, row(["h", "m", "s"]), more);
-      showLong = (on, focus) => {
+      // Opening the top row grows it in from the button's line.
+      showLong = (on, focus, animate) => {
+        const opening = on && long.hidden;
         long.hidden = !on;
         more.hidden = on;
+        if (opening && animate && long.animate && motionOK()) {
+          const h = long.getBoundingClientRect().height;
+          if (h > 0) long.animate([
+            { height: "0px", opacity: 0, transform: "translateY(-8px)", overflow: "hidden" },
+            { height: h + "px", opacity: 1, transform: "none", overflow: "hidden" },
+          ], { duration: 420, easing: "cubic-bezier(0.32, 0.72, 0, 1)" });
+        }
         if (on && focus) inputs.d.focus();
       };
-      more.addEventListener("click", () => showLong(true, true));
+      more.addEventListener("click", () => showLong(true, true, true));
     } else {
       wrap = row(keys);
     }
-    const set = (d) => {
+    const set = (d, animate = true) => {
       // Anything in a unit this box does not show is carried down.
       const ms = E.durMs(d, 0);
       const p = full ? E.dur(d) : E.fromMs(ms, units);
       for (const k of keys) inputs[k].value = p[k] ? String(p[k]) : "";
-      if (full && (p.y || p.mo || p.d)) showLong(true);
+      if (full && (p.y || p.mo || p.d)) showLong(true, false, animate);
     };
     showLong(false);
-    set(value);
+    set(value, false);
     return { node: wrap, get, set };
   }
 
@@ -2305,6 +2341,10 @@
       return h("div", { class: "detail-ctls", style: "grid-template-columns:repeat(3,minmax(0,1fr))" },
         reset, btn("Lap", () => act(el, "lap"), "", st !== "running"), primary);
     }
+    if (el.type === "interval") {
+      return h("div", { class: "detail-ctls", style: "grid-template-columns:repeat(3,minmax(0,1fr))" },
+        reset, btn("Skip", () => act(el, "skip"), "", !E.canSkip(el)), primary);
+    }
     return h("div", { class: "detail-ctls", style: "grid-template-columns:repeat(2,minmax(0,1fr))" }, reset, primary);
   }
 
@@ -2402,7 +2442,7 @@
     const el = d.el;
     if (!state.els[el.id]) return closeSheet();
     paintFace(d, now);
-    const st = E.status(el) + "|" + el.cfg.mode + "|" + el.laps.length;
+    const st = E.status(el) + "|" + el.cfg.mode + "|" + el.laps.length + "|" + el.run.i;
     if (d.cst !== st) {
       const was = d.cst == null ? null : (d.ctls.querySelector(".lbl") || {}).textContent;
       d.cst = st;
@@ -2432,8 +2472,10 @@
         const out = [];
         if (el.laps.length) {
           const rows = [h("div", { class: "lap head" }, h("span", { text: "Lap" }), h("span", { text: "Lap time" }), h("span", { text: "Total" }))];
+          // A lap just taken drops in at the top; none on first paint.
+          const fresh = d.lapCount != null && el.laps.length > d.lapCount;
           for (let k = el.laps.length - 1; k >= 0; k--) {
-            rows.push(h("div", { class: "lap" }, h("span", { text: String(k + 1) }),
+            rows.push(h("div", { class: "lap" + (fresh && k === el.laps.length - 1 ? " hist-in" : "") }, h("span", { text: String(k + 1) }),
               h("span", { text: E.fmtStopwatch(el.laps[k] - (el.laps[k - 1] || 0)) }), h("span", { text: E.fmtStopwatch(el.laps[k]) })));
           }
           out.push(group("Laps", rows));
@@ -2445,16 +2487,27 @@
             : h("div", { class: "list-empty", text: "Each reset keeps the result here." })));
         }
         d.laps.replaceChildren(...out.flat());
+        d.lapCount = el.laps.length;
       }
     }
-    const hkey = el.hist.length + "|" + (el.hist[0] ? el.hist[0].end : "");
+    const log = el.log || [];
+    const hkey = el.hist.length + "|" + (el.hist[0] ? el.hist[0].end : "") + "|" + log.length + "|" + (log[0] ? log[0].t : "");
     if (E.runnable(el) && d.histKey !== hkey) {
       d.histKey = hkey;
       const fmt = el.type === "stopwatch" ? E.fmtStopwatch : E.fmtElapsed;
-      const clear = el.hist.length ? deleteRow("Remove History", () => askClearHistory(el)) : [];
-      d.hist.replaceChildren(...group("History", el.hist.length
-        ? el.hist.slice(0, 12).map((x) => h("div", { class: "fact" }, h("span", { text: E.fmtTime(x.start, now) }), h("span", { text: `${fmt(x.ms)} · ${x.result}` })))
-        : h("div", { class: "list-empty", text: "Every run shows up here once it ends." })), ...clear.filter(Boolean));
+      // Finished runs at the time they ended, and every start, pause,
+      // resume and skip, newest first.
+      const rows = [
+        ...el.hist.map((x) => ({ t: x.end, text: `${x.result} · ${fmt(x.ms)}` })),
+        ...log.map((x) => ({ t: x.t, text: x.text })),
+      ].sort((a, b) => b.t - a.t).slice(0, 30);
+      const clear = rows.length ? deleteRow("Remove History", () => askClearHistory(el)) : [];
+      // Lines that were not there a moment ago drop in; none on first paint.
+      const seen = d.histSeen;
+      d.histSeen = new Set(rows.map((x) => x.t + "|" + x.text));
+      d.hist.replaceChildren(...group("History", rows.length
+        ? rows.map((x) => h("div", { class: "fact" + (seen && !seen.has(x.t + "|" + x.text) ? " hist-in" : "") }, h("span", { text: E.fmtTime(x.t, now) }), h("span", { text: x.text })))
+        : h("div", { class: "list-empty", text: "Every start, pause and run shows up here." })), ...clear.filter(Boolean));
     }
   }
 
@@ -2463,6 +2516,7 @@
     const cur = state.els[el.id];
     if (!yes || !cur) return;
     cur.hist = [];
+    cur.log = [];
     persist();
     if (detail) paintDetail(Date.now());
   }

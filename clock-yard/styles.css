@@ -549,7 +549,7 @@ select:hover { background-color: var(--fill-hover); }
   background: var(--fill);
   color: var(--label);
   cursor: pointer;
-  transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease);
+  transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease), opacity 0.3s ease;
 }
 .ctl:hover { background: var(--fill-hover); }
 .ctl:active { transform: scale(0.92); }
@@ -841,7 +841,7 @@ select + .ctl { width: 34px; height: 34px; }
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease);
+  transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease), opacity 0.3s ease;
 }
 .btn:hover { background: var(--fill-hover); }
 .btn:active { transform: scale(0.97); }
@@ -1276,6 +1276,8 @@ textarea.text-in { height: 84px; padding: 11px 14px; resize: vertical; line-heig
 .iv-dragging { z-index: 4; background: var(--group); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); transition: none !important; border-radius: 12px; }
 .iv-dragging::before { display: none; }
 @keyframes iv-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+/* A new line in History drops in at the top. */
+.hist-in { animation: iv-in 0.45s var(--spring) both; }
 @keyframes iv-out { to { opacity: 0; transform: translateX(-16px); } }
 @keyframes iv-pop { from { transform: scale(0); } }
 
