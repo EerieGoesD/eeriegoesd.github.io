@@ -196,7 +196,7 @@
   const boardOf = (elId) => state.boards.find((b) => b.items.includes(elId));
 
   function newBoard(name) {
-    return { id: E.uid(), name, view: "list", sort: "name", items: [] };
+    return { id: E.uid(), name, view: "list", sort: "name", filter: "", items: [] };
   }
 
   function sanitize(raw) {
@@ -213,6 +213,9 @@
           name: String(b.name || "Board"),
           view: b.view === "grid" ? "grid" : "list",
           sort: b.sort === "remaining" ? "remaining" : "name",
+          // "stopped": only timers that are not running (paused, finished,
+          // waiting or never started) show on the board.
+          filter: b.filter === "stopped" ? "stopped" : "",
           items: (Array.isArray(b.items) ? b.items : []).filter((id) => out.els[id]),
         });
       }
@@ -786,8 +789,12 @@
   // goes on when the user starts it.
   const needsInput = (el) => { const st = E.status(el); return st === "done" || st === "waiting"; };
 
+  // A timer that is not running: paused, finished, waiting for the user, or
+  // never started. Clocks, counters, containers and button sets are not timers.
+  const notRunning = (el) => E.runnable(el) && ["idle", "paused", "waiting", "done"].includes(E.status(el));
+
   function orderedIds(b) {
-    const ids = b.items.filter((id) => state.els[id]);
+    const ids = b.items.filter((id) => state.els[id] && (b.filter !== "stopped" || notRunning(state.els[id])));
     const byName = (a, z) => nameOf(state.els[a]).localeCompare(nameOf(state.els[z]), undefined, { numeric: true, sensitivity: "base" });
     if (b.sort === "name") return ids.sort(byName);
     const now = Date.now();
@@ -804,6 +811,9 @@
     const b = board();
     $("#boardName").textContent = b.name;
     $("#sortSelect").value = b.sort;
+    const fb = $("#filterBtn");
+    fb.classList.toggle("on", b.filter === "stopped");
+    fb.setAttribute("aria-pressed", String(b.filter === "stopped"));
     $("#viewSeg").dataset.view = b.view;
     for (const btn of $("#viewSeg").querySelectorAll("button")) btn.classList.toggle("on", btn.dataset.view === b.view);
     renderBoardNav();
@@ -928,8 +938,10 @@
   function paintMeta() {
     const ids = board().items.filter((id) => state.els[id] && state.els[id].type !== "container" && state.els[id].type !== "buttons");
     const running = ids.filter((id) => ["running", "delay"].includes(E.status(state.els[id]))).length;
+    const all = ids.length === 1 ? "1 timer" : ids.length + " timers";
     const text = !ids.length ? "No timers yet"
-      : (ids.length === 1 ? "1 timer" : ids.length + " timers") + (running ? ` · ${running} running` : "");
+      : board().filter === "stopped" ? `${ids.filter((id) => notRunning(state.els[id])).length} of ${ids.length} not active`
+      : all + (running ? ` · ${running} running` : "");
     const m = $("#boardMeta");
     if (m.textContent !== text) m.textContent = text;
   }
@@ -971,6 +983,16 @@
     if (b.view === "grid") {
       const wide = (id) => state.els[id].type === "container" || state.els[id].type === "buttons";
       ids = [...ids.filter((id) => !wide(id)), ...ids.filter(wide)];
+    }
+    if (!ids.length && b.filter === "stopped" && b.items.some((id) => state.els[id])) {
+      deckShown = "";
+      deck.replaceChildren(
+        h("div", { class: "empty" },
+          h("div", { class: "empty-icon", html: I.mark.replace(/width="46" height="46"/, 'width="30" height="30"') }),
+          h("strong", { text: "Every timer here is running" }),
+          h("span", { text: "Paused, finished and stopped timers show here." }),
+          h("button", { class: "btn", type: "button", text: "Show All Timers", onclick: () => setFilter(b, "") })));
+      return;
     }
     if (!ids.length) {
       deck.replaceChildren(
@@ -1346,14 +1368,36 @@
 
   // A new order is shown with the cards sliding into place. While a sheet
   // covers the deck it waits, so the slide plays once the sheet is gone.
+  // With "Not Active" on, a timer that starts fades out before the rest
+  // close up, and one that stops comes in through renderDeck's ease-in.
   let orderPending = false;
+  let leaving = false;
   function reorderOrPaint(now) {
     const b = board();
-    if (b && b.sort === "remaining" && orderedIds(b).join(",") !== lastOrder) {
-      if ($("#overlay").hidden) { orderPending = false; renderDeck(); return; }
-      orderPending = true;
+    if (b && (b.sort === "remaining" || b.filter === "stopped") && !leaving) {
+      const ids = orderedIds(b);
+      if (ids.join(",") !== lastOrder) {
+        if (!$("#overlay").hidden) { orderPending = true; updateFaces(now); return; }
+        orderPending = false;
+        const keep = new Set(ids);
+        for (const id of ids) if (!lastOrder.split(",").includes(id)) enterIds.add(id);
+        const gone = [...deck.children].filter((c) => c.dataset && c.dataset.id && !keep.has(c.dataset.id));
+        if (!gone.length || !motionOK()) { renderDeck(); return; }
+        leaving = true;
+        Promise.all(gone.map((c) => c.animate(
+          [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.94)" }],
+          { duration: 220, easing: "ease-in", fill: "forwards" }).finished.catch(() => {})))
+          .then(() => { leaving = false; renderDeck(); });
+        return;
+      }
     }
     updateFaces(now);
+  }
+
+  function setFilter(b, value) {
+    b.filter = value;
+    renderDeck();
+    persist();
   }
 
   function runButton(owner, bt) {
@@ -2588,6 +2632,7 @@
   // The header's soft edge shows once the deck scrolls under it.
   $("#content").addEventListener("scroll", (e) => { $("#header").classList.toggle("scrolled", e.target.scrollTop > 2); }, { passive: true });
   $("#sortSelect").addEventListener("change", (e) => { board().sort = e.target.value; renderDeck(); persist(); });
+  $("#filterBtn").addEventListener("click", () => { const b = board(); setFilter(b, b.filter === "stopped" ? "" : "stopped"); });
   $("#viewSeg").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-view]");
     if (!btn) return;

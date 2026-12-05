@@ -385,6 +385,10 @@ select:hover { background-color: var(--fill-hover); }
 .round-btn:hover { background: var(--fill); }
 .round-btn:active { transform: scale(0.92); }
 .round-btn svg { display: block; }
+/* The "not running only" filter while it is on. */
+#filterBtn { transition: background-color 0.25s var(--ease), color 0.25s var(--ease), transform 0.2s var(--ease); }
+#filterBtn.on { background: var(--accent); color: #fff; }
+#filterBtn.on svg path { fill: currentColor; }
 .add-btn { background: var(--accent); color: #fff; box-shadow: var(--shadow-float); }
 .add-btn:hover { background: var(--accent-hover); }
 
@@ -1841,9 +1845,16 @@ textarea.text-in { height: 84px; padding: 11px 14px; resize: vertical; line-heig
   /* The board's name and the round buttons keep the top row; view and sort
      share the row under it, half each. */
   .header-in { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "side title actions" "view view view"; }
-  .tb-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tb-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
   .seg, .ios .seg { width: auto; }
   #sortSelect, .ios #sortSelect { width: 100%; }
+}
+/* Phones up to 430 points wide: List and Grid show only their icons, so the
+   sort menu keeps room for "Time remaining" beside the Not Active button. */
+@media (max-width: 430px) {
+  .tb-view { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .seg, .ios .seg { width: 96px; }
+  .seg button span { display: none; }
 }
 @media (max-width: 560px) {
   :root { --gutter: 16px; }
