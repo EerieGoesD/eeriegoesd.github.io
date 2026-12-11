@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FFmpeg in Format Reaper and Net Reaper | EERIE</title>
+  <meta name="theme-color" content="#fcfcfd">
+  <meta name="color-scheme" content="light dark">
+  <script>try{if(localStorage.getItem('eerie.theme')==='dark')document.documentElement.setAttribute('data-theme','dark')}catch(e){}</script>
+  <link rel="stylesheet" href="/privacy-policy/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<h1>FFmpeg in Format Reaper and Net Reaper</h1>
+<p><em>Last updated: December 11, 2026</em></p>
+
+<p>Format Reaper and Net Reaper use code of <a href="https://ffmpeg.org">FFmpeg</a>, licensed under the <a href="https://www.gnu.org/licenses/lgpl-3.0.html">GNU Lesser General Public License version 3 (LGPLv3)</a>. Its source code can be downloaded below. EERIE does not own FFmpeg; it belongs to the FFmpeg developers. FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.</p>
+
+<h2>What is shipped</h2>
+<p>The Microsoft Store versions of both apps include FFmpeg n9.1-34-g0cad0744d7, unchanged, as separate programs and libraries (ffmpeg.exe, ffprobe.exe and the avcodec, avformat, avfilter, avdevice, avutil, swresample and swscale DLLs) in the app's "ffmpeg" folder. They were built without the GPL parts and without the non-free parts, by the FFmpeg-Builds project (release autobuild-2026-12-11-12-45, "lgpl-shared" builds for x64 and ARM64).</p>
+
+<h2>Source code</h2>
+<ul>
+  <li><a href="ffmpeg-n9.1-34-g0cad0744d7-source.tar.gz">FFmpeg source code</a> (commit 0cad0744d7b8346c4100412f72cf338f814862d9, 18 MB). No changes were made to it.</li>
+  <li><a href="FFmpeg-Builds-autobuild-2026-12-11-12-45-scripts.tar.gz">The scripts that built it</a> (FFmpeg-Builds commit 572b5a81cf03f3b5cee8763e21d8bac1201edf0b), with the configure line and every library it was built with. Run with target "win64" or "winarm64" and variant "lgpl-shared".</li>
+</ul>
+
+<h2>Your rights</h2>
+<p>You may use your own build of FFmpeg instead: put its folder on the computer's PATH (or install it with <code>winget install Gyan.FFmpeg</code>) and both apps use it in place of the copy inside them. You may also reverse engineer Format Reaper and Net Reaper to debug such changes. Nothing in the Microsoft Store terms or ours takes these rights away. The full license text is the LGPLv3, which builds on the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License version 3</a>.</p>
+
+<h2>Contact</h2>
+<p><a href="mailto:eeriegoesd@gmail.com">eeriegoesd@gmail.com</a></p>
+</div>
+</body>
+</html>
