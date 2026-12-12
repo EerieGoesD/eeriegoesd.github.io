@@ -13,9 +13,9 @@
 <div class="wrap">
 
 <h1>FFmpeg in Format Reaper and Net Reaper</h1>
-<p><em>Last updated: December 11, 2026</em></p>
+<p><em>Last updated: December 12, 2026</em></p>
 
-<p>Format Reaper and Net Reaper use code of <a href="https://ffmpeg.org">FFmpeg</a>, licensed under the <a href="https://www.gnu.org/licenses/lgpl-3.0.html">GNU Lesser General Public License version 3 (LGPLv3)</a>. Its source code can be downloaded below. EERIE does not own FFmpeg; it belongs to the FFmpeg developers. FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.</p>
+<p>Format Reaper and Net Reaper use code of <a href="https://ffmpeg.org">FFmpeg</a>, licensed under the <a href="https://www.gnu.org/licenses/lgpl-3.0.html">GNU Lesser General Public License version 3 (LGPLv3)</a> in the Microsoft Store versions and under the <a href="https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html">GNU Lesser General Public License version 2.1 (LGPLv2.1)</a> in the Android version of Format Reaper. Its source code can be downloaded below. EERIE does not own FFmpeg; it belongs to the FFmpeg developers. FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.</p>
 
 <h2>What is shipped</h2>
 <p>The Microsoft Store versions of both apps include FFmpeg n9.1-34-g0cad0744d7, unchanged, as separate programs and libraries (ffmpeg.exe, ffprobe.exe and the avcodec, avformat, avfilter, avdevice, avutil, swresample and swscale DLLs) in the app's "ffmpeg" folder. They were built without the GPL parts and without the non-free parts, by the FFmpeg-Builds project (release autobuild-2026-12-11-12-45, "lgpl-shared" builds for x64 and ARM64).</p>
@@ -25,6 +25,15 @@
   <li><a href="ffmpeg-n9.1-34-g0cad0744d7-source.tar.gz">FFmpeg source code</a> (commit 0cad0744d7b8346c4100412f72cf338f814862d9, 18 MB). No changes were made to it.</li>
   <li><a href="FFmpeg-Builds-autobuild-2026-12-11-12-45-scripts.tar.gz">The scripts that built it</a> (FFmpeg-Builds commit 572b5a81cf03f3b5cee8763e21d8bac1201edf0b), with the configure line and every library it was built with. Run with target "win64" or "winarm64" and variant "lgpl-shared".</li>
 </ul>
+
+<h2>Format Reaper for Android</h2>
+<p>The Android version of Format Reaper includes FFmpeg 9.1, unchanged, as two separate programs (libffmpeg.so and libffprobe.so, for ARM64 and x86_64 phones) that the app runs on your phone. They were built without the GPL parts and without the non-free parts, with Android NDK r28c for Android 7.0 and later, together with LAME 3.100 (LGPL), Opus, Ogg, Vorbis, libvpx, libwebp, libaom and dav1d (all under BSD-style licenses) and Android's own video encoders.</p>
+<ul>
+  <li><a href="ffmpeg-9.1.tar.xz">FFmpeg 9.1 source code</a> (12 MB, from ffmpeg.org/releases). No changes were made to it.</li>
+  <li><a href="lame-3.100.tar.gz">LAME 3.100 source code</a> (1.5 MB). No changes were made to it.</li>
+  <li><a href="format-reaper-android-ffmpeg-scripts.tar.gz">The script that built them</a>, with the configure line, every library and where each was downloaded from. It runs in Docker on any computer.</li>
+</ul>
+<p>You may build your own copy with that script and put it in place of the one inside the app.</p>
 
 <h2>Your rights</h2>
 <p>You may use your own build of FFmpeg instead: put its folder on the computer's PATH (or install it with <code>winget install Gyan.FFmpeg</code>) and both apps use it in place of the copy inside them. You may also reverse engineer Format Reaper and Net Reaper to debug such changes. Nothing in the Microsoft Store terms or ours takes these rights away. The full license text is the LGPLv3, which builds on the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License version 3</a>.</p>
