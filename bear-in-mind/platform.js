@@ -10,7 +10,7 @@
 
 (function () {
   // Bumped by hand when this page changes. There is no manifest to read it from.
-  const APP_VERSION = "1.0.4";
+  const APP_VERSION = "1.0.5";
 
   // The same keys the earlier web build used, so a list already saved here is
   // still there after this update.
@@ -135,10 +135,35 @@
     localStorage.setItem(SYNC_KEY, JSON.stringify(s));
   }
 
+  // The list this browser and the account last agreed on. Two tabs share one
+  // saved list, and a tab left open may save an older one over it, so both carry
+  // the mark of the tab that wrote them. When the marks differ the agreed list
+  // is not used: next to an older list it would make notes look deleted.
+  const BASE_KEY = "bim.syncBase";
+  const BY_KEY = "bim.notesBy";
+  const AT_KEY = "bim.notesAt";
+  const TAB = Math.random().toString(36).slice(2);
+
+  function readBase(code) {
+    if (localStorage.getItem(NOTES_KEY) === null) return { text: "", stamp: 0, edited: 0 };
+    const edited = Number(localStorage.getItem(AT_KEY)) || 1;
+    try {
+      const b = JSON.parse(localStorage.getItem(BASE_KEY) || "{}");
+      if (b.code === code && b.by && b.by === localStorage.getItem(BY_KEY)) {
+        localStorage.setItem(BY_KEY, TAB);
+        localStorage.setItem(BASE_KEY, JSON.stringify({ ...b, by: TAB }));
+        return { text: b.text, stamp: b.stamp, edited };
+      }
+    } catch {}
+    return { text: "", stamp: 0, edited };
+  }
+
   const handlers = {
     get_notes: () => readNotes(),
     set_notes: ({ data, synced }) => {
+      localStorage.setItem(BY_KEY, TAB);
       localStorage.setItem(NOTES_KEY, data);
+      localStorage.setItem(AT_KEY, String(Date.now()));
       try {
         // A list that came from another device is not something done here.
         if (synced) remember(JSON.parse(data));
@@ -149,7 +174,14 @@
     set_sync_code: ({ code }) => writeSync("code", code),
     sync_email: () => readSync().email || "",
     set_sync_email: ({ email }) => writeSync("email", email),
-    // Changes not sent yet when another device's newer list won, kept aside.
+    sync_base: ({ code }) => readBase(code),
+    set_sync_base: ({ code, text, stamp }) => {
+      // A list saved before the marks existed is this tab's from here on.
+      if (localStorage.getItem(BY_KEY) === null) localStorage.setItem(BY_KEY, TAB);
+      localStorage.setItem(BASE_KEY, JSON.stringify({ code, text, stamp, by: TAB }));
+    },
+    clear_sync_base: () => localStorage.removeItem(BASE_KEY),
+    // The same note changed here and on another device: this side, kept aside.
     park_conflict: ({ data }) => {
       localStorage.setItem(NOTES_KEY + ".conflict." + Date.now(), data);
     },

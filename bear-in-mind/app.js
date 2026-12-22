@@ -672,6 +672,7 @@ async function loadAll() {
     const raw = await invoke("get_notes");
     const parsed = JSON.parse(raw);
     items = Array.isArray(parsed) ? parsed : [];
+    diskText = JSON.stringify(items);
     clearProblem();
     loaded = true;
   } catch (e) {
@@ -704,7 +705,7 @@ async function loadAll() {
   // Signed in: start by taking whatever the other devices have done.
   syncCode = (await invoke("sync_code").catch(() => "")) || "";
   syncEmail = (await invoke("sync_email").catch(() => "")) || "";
-  if (loaded && syncCode) pullList(false);
+  if (loaded && syncCode) resumeSync();
 
   maybeFirstRun();
   maybeWelcome();
@@ -714,8 +715,9 @@ async function loadAll() {
 // save the trial gate refused never leaves an alarm behind for it.
 async function save() {
   let ok = true;
+  editedAt = Date.now();
   try {
-    await invoke("set_notes", { data: JSON.stringify(items) });
+    await writeNotes(JSON.stringify(items));
     clearProblem();
   } catch (e) {
     ok = false;
@@ -723,11 +725,21 @@ async function save() {
   }
   scheduleCacheSize();
   // Signed in: the change goes up to your other devices a moment later.
-  if (ok && syncCode) {
-    setDirty(true);
-    schedulePush();
-  }
+  if (ok && syncCode) schedulePush();
   return ok;
+}
+
+// Writes the list out, one save at a time and in order, and notes what is then
+// on disk.
+let writeChain = Promise.resolve();
+let diskText = "";
+function writeNotes(text, synced) {
+  const job = writeChain.then(async () => {
+    await invoke("set_notes", synced ? { data: text, synced: true } : { data: text });
+    diskText = text;
+  });
+  writeChain = job.catch(() => {});
+  return job;
 }
 
 async function saveSettings() {
@@ -763,19 +775,23 @@ let syncEmail = "";
 
 // The server's write time for the copy this device last saw, sent back with
 // every save so a change made on the phone cannot be flattened by the
-// computer. And whether this device has changes it has not sent yet. Both are
-// kept between launches, so a change made just before the app closed still
-// goes up next time instead of being replaced by the older copy up there.
+// computer, and that copy itself (canonList), empty when not known. Both are
+// kept on disk too, so that after a restart, or days offline, a change made
+// here can still be told from one made on another device.
 let serverStamp = 0;
-let syncDirty = false;
+let lastSynced = "";
+// When something was last changed here, to settle a field changed on both sides.
+let editedAt = 0;
 // Set from signing in until this device's notes are on the account's list.
-// Kept between launches, so a sign-in that could not reach the service still
-// adds them the next time it can.
 let syncMerge = false;
+// What versions up to 1.0.9 kept instead: the write time, and whether there
+// were changes not sent yet. Read once, on the first start after the update.
+let oldStamp = 0;
+let oldDirty = false;
 try {
-  serverStamp = Number(localStorage.getItem("bim.syncStamp")) || 0;
-  syncDirty = localStorage.getItem("bim.syncDirty") === "1";
   syncMerge = localStorage.getItem("bim.syncMerge") === "1";
+  oldStamp = Number(localStorage.getItem("bim.syncStamp")) || 0;
+  oldDirty = localStorage.getItem("bim.syncDirty") === "1";
 } catch {}
 
 function setMerge(on) {
@@ -785,19 +801,35 @@ function setMerge(on) {
   } catch {}
 }
 
-function setStamp(n) {
-  serverStamp = n;
+// Notes which list this device and the server last agreed on. Only stored once
+// the list on disk holds this device's side: a newer note next to an older list
+// would make the missing part look deleted.
+async function rememberSync(text, stamp, stored) {
+  serverStamp = stamp;
+  lastSynced = text;
+  if (!stored) return;
   try {
-    localStorage.setItem("bim.syncStamp", String(n));
+    await invoke("set_sync_base", { code: syncCode, text, stamp });
+    oldStamp = 0;
+    localStorage.removeItem("bim.syncStamp");
+    localStorage.removeItem("bim.syncDirty");
   } catch {}
 }
 
-function setDirty(on) {
-  syncDirty = on;
+// Forgets it, on signing in or out or when the server has nothing stored.
+async function forgetSync() {
+  serverStamp = 0;
+  lastSynced = "";
+  oldStamp = 0;
   try {
-    localStorage.setItem("bim.syncDirty", on ? "1" : "0");
+    localStorage.removeItem("bim.syncStamp");
+    localStorage.removeItem("bim.syncDirty");
   } catch {}
+  await invoke("clear_sync_base").catch(() => {});
 }
+
+// Whether this device has something the server has not got yet.
+const unsent = () => !!syncCode && (!!pushTimer || JSON.stringify(items) !== lastSynced);
 
 // Turns the password into the key that actually travels. THE PASSWORD ITSELF
 // NEVER LEAVES THIS DEVICE. Slow on purpose: this is the whole defence for a
@@ -856,34 +888,66 @@ function parseServerList(text) {
   );
 }
 
-// Signing in adds this device's notes to the account's list, in front of it,
-// the way Import does. A note already on the account (the same one, or the
-// same words and description, as after an export and import) is not added
-// twice.
-function mergeLists(server, local) {
-  const ids = new Set(server.map((i) => i.id));
-  const key = (i) => String(i.text || "").trim() + "\u0000" + String(i.details || "").trim();
-  const words = new Set(server.map(key));
-  const extra = local.filter((i) => !ids.has(i.id) && !words.has(key(i)));
-  return extra.concat(server);
+// The server's list written out the way this device writes its own, so the two
+// can be compared. Empty when the text is no list at all.
+function canonList(text) {
+  const list = parseServerList(text);
+  return list ? JSON.stringify(list) : "";
 }
 
-// Takes whatever the server has. Changes this device had not sent yet are put
-// aside in a file next to the list first, so nothing is ever thrown away.
-// Right after signing in (`merge`), this device's notes are added to it
-// instead, and the combined list goes up.
-async function takeServerList(text, stamp, merge) {
-  const fromServer = parseServerList(text);
-  if (!fromServer) return false;
-  const next = merge ? mergeLists(fromServer, items) : fromServer;
-  if (syncDirty && !merge) {
-    await invoke("park_conflict", { data: JSON.stringify(items) }).catch(() => {});
+// One upload or download at a time.
+let syncChain = Promise.resolve();
+function queueSync(job) {
+  syncChain = syncChain.then(job, job);
+  return syncChain;
+}
+
+// Two devices' lists in one (join.js). `base` is the one both started from.
+// When that is not known (null), as right after signing in, everything either
+// side has is kept, the way Import does it: a note with the same words and
+// description, as after an export and import, is not added twice.
+function joinLists(base, mine, theirs, mineWins) {
+  if (!base) {
+    const key = (i) => String(i.text || "").trim() + "\u0000" + String(i.details || "").trim();
+    const ids = new Set(theirs.map((i) => i.id));
+    const words = new Set(theirs.map(key));
+    mine = mine.filter((i) => ids.has(i.id) || !words.has(key(i)));
   }
+  const rows = (list) => {
+    const copy = Join.emptyCopy();
+    for (const { id, ...item } of list) Join.addRow(copy, id, item, { under: "#list" });
+    return copy;
+  };
+  const { copy, clashes } = Join.joinCopies(base && rows(base), rows(mine), rows(theirs), {
+    mineWins,
+    quiet: ["at", "doneAt", "nid"],
+  });
+  const list = Join.rowsIn(copy, "#list").map(([key, row]) => {
+    const item = { id: Join.idOf(key), ...row.data };
+    // A reminder and its number go together.
+    if (item.remindAt && !item.nid) item.nid = newNid();
+    if (!item.remindAt) delete item.nid;
+    return item;
+  });
+  return { list, clashes };
+}
+
+// Joins the server's list with the one on screen. Whatever either device
+// added, changed or deleted since they last agreed is kept. Only a field
+// changed on both has to lose one side; this device's list is then put aside
+// in a file next to the real one first. Answers whether this device had
+// something of its own to add.
+async function takeServerList(theirText, stamp) {
   const before = items;
+  const mineText = JSON.stringify(items);
+  const joined = joinLists(
+    lastSynced ? JSON.parse(lastSynced) : null,
+    items,
+    JSON.parse(theirText),
+    editedAt > stamp
+  );
+  const next = joined.list;
   items = next;
-  setStamp(stamp);
-  setDirty(false);
-  const added = next.length - fromServer.length;
 
   // Android: alarms for rows that are gone or ticked off on the other device
   // go; every one still to come is set. The same number replaces the same
@@ -900,107 +964,137 @@ async function takeServerList(text, stamp, merge) {
   render();
   if (!$("searchOverlay").hidden) drawSearch();
 
+  const text = JSON.stringify(next);
+  if (joined.clashes) await invoke("park_conflict", { data: mineText }).catch(() => {});
   // `synced` tells the web build this change came from another device.
-  try {
-    await invoke("set_notes", { data: JSON.stringify(items), synced: true });
-  } catch {}
+  const stored = await writeNotes(text, true).then(
+    () => true,
+    () => false
+  );
+  await rememberSync(theirText, stamp, stored);
   scheduleCacheSize();
-
-  // The notes added from this device go up to the account at once.
-  if (merge) {
-    if (added > 0) {
-      setDirty(true);
-      pushList();
-    } else {
-      setMerge(false);
-    }
-  }
-  return true;
+  return text !== theirText;
 }
 
-// Fetches the list and uses it when the server has moved on since this device
-// last looked. `announce` says so with a note.
-let pulling = false;
-async function pullList(announce) {
-  const code = syncCode;
-  if (!code || pulling) return;
-  pulling = true;
-  try {
-    const res = await fetch(SYNC_URL + "?code=" + encodeURIComponent(code), { cache: "no-store" });
-    if (code !== syncCode) return;
-    if (res.status === 404) {
-      // Nothing up there yet: this device's list goes up.
-      setStamp(0);
-      pushList();
-      return;
+// Opening the app already signed in. The list both sides last agreed on comes
+// off the disk first: without it a change made here while the app was closed or
+// offline looks the same as one the server has not got rid of.
+async function resumeSync() {
+  const base = await invoke("sync_base", { code: syncCode }).catch(() => null);
+  if (base && base.edited) {
+    editedAt = Math.max(editedAt, base.edited);
+    lastSynced = base.text ? canonList(base.text) : "";
+    serverStamp = lastSynced ? base.stamp : 0;
+    if (!lastSynced && oldStamp && !syncMerge) {
+      // First start after the update. With nothing left to send, this list is
+      // the one the server had; otherwise pullList finds out.
+      if (oldDirty) serverStamp = oldStamp;
+      else lastSynced = JSON.stringify(items);
     }
-    if (!res.ok) throw new Error(String(res.status));
-    const body = await res.json();
-    if (code !== syncCode) return;
-    if (body.updatedAt === serverStamp) {
-      // Nothing new up there. Anything changed here while away goes up.
-      if (syncDirty) pushList();
-      return;
-    }
-    const merge = syncMerge;
-    const before = items.length;
-    if (!(await takeServerList(body.data, body.updatedAt, merge))) return;
-    if (merge && items.length > before) {
-      showNote("Your list now has the notes from your other devices too.");
-    } else if (announce) {
-      showNote("Updated from your other device.");
-    }
-  } catch {
-    // Offline, or the service is down. The list is safe here, and the next
-    // look catches up.
-  } finally {
-    pulling = false;
   }
+  await pullList(false);
+  await pushList();
 }
 
-// Sends the list up, one save at a time. A refusal means another device got
-// there first: its list is loaded, and this one's put aside.
-let pushTimer = null;
-let pushChain = Promise.resolve();
-
-function pushList() {
-  clearTimeout(pushTimer);
-  pushTimer = null;
-  const run = async () => {
+// Fetches the list and joins in whatever changed there. `announce` says so
+// with a note.
+function pullList(announce) {
+  return queueSync(async () => {
     const code = syncCode;
     if (!code) return;
-    const data = JSON.stringify(items);
     try {
-      const res = await fetch(SYNC_URL, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code, data, base: serverStamp }),
-      });
+      const res = await fetch(SYNC_URL + "?code=" + encodeURIComponent(code), { cache: "no-store" });
       if (code !== syncCode) return;
-      if (res.status === 409) {
-        const body = await res.json();
-        // Still adding this device's notes after signing in: add them to the
-        // newer list too, rather than putting them aside.
-        const merge = syncMerge;
-        if ((await takeServerList(body.data, body.updatedAt, merge)) && !merge) {
-          showNote("Your other device had newer changes, so its list was loaded.");
-        }
+      if (res.status === 404) {
+        // Nothing up there yet: this device's list goes up.
+        await forgetSync();
+        schedulePush();
         return;
       }
       if (!res.ok) throw new Error(String(res.status));
       const body = await res.json();
-      setStamp(body.updatedAt);
-      // This device's notes are on the account now.
-      setMerge(false);
-      // Clean only if nothing changed while this was on its way.
-      if (JSON.stringify(items) === data) setDirty(false);
+      if (code !== syncCode) return;
+      const theirs = canonList(body.data);
+      if (!theirs) return;
+      await writeChain;
+      if (body.updatedAt === serverStamp) {
+        // Nothing new up there since this device last looked.
+        if (!lastSynced) await rememberSync(theirs, body.updatedAt, diskText === JSON.stringify(items));
+      } else if (theirs === lastSynced || theirs === JSON.stringify(items)) {
+        await rememberSync(theirs, body.updatedAt, diskText === JSON.stringify(items));
+      } else {
+        const merge = syncMerge;
+        const count = items.length;
+        const added = await takeServerList(theirs, body.updatedAt);
+        if (merge && items.length > count) {
+          showNote("Your list now has the notes from your other devices too.");
+        } else if (added && !merge) {
+          showNote("Joined with the changes from your other device.");
+        } else if (announce) {
+          showNote("Updated from your other device.");
+        }
+      }
+      if (unsent()) schedulePush();
+      else setMerge(false);
+    } catch {
+      // Offline, or the service is down. The list is safe here, and the next
+      // look catches up.
+    }
+  });
+}
+
+// Sends the list up when it differs from what the server last had. A refusal
+// means another device got there first: its list is joined with this one, and
+// the two together go up.
+let pushTimer = null;
+
+function pushList() {
+  clearTimeout(pushTimer);
+  pushTimer = null;
+  return queueSync(async () => {
+    const code = syncCode;
+    if (!code) return;
+    try {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        // Whether the list on disk already holds what is about to go up.
+        await writeChain;
+        const data = JSON.stringify(items);
+        if (data === lastSynced) return;
+        const stored = diskText === data;
+        const res = await fetch(SYNC_URL, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code, data, base: serverStamp }),
+        });
+        if (code !== syncCode) return;
+        if (res.status === 409) {
+          const body = await res.json();
+          const theirs = canonList(body.data);
+          if (!theirs) return;
+          if (theirs === data) {
+            // The server already has exactly this list.
+            await rememberSync(theirs, body.updatedAt, stored);
+          } else if (theirs === lastSynced) {
+            // Only the write time moved; nothing else changed there.
+            serverStamp = body.updatedAt;
+          } else {
+            const added = await takeServerList(theirs, body.updatedAt);
+            showNote(added ? "Joined with the changes from your other device." : "Updated from your other device.");
+          }
+          continue;
+        }
+        if (!res.ok) throw new Error(String(res.status));
+        const body = await res.json();
+        await rememberSync(data, body.updatedAt, stored);
+        // This device's notes are on the account now.
+        setMerge(false);
+        return;
+      }
     } catch {
       // Offline, or the service is down. The list is safe here and goes up
       // with the next change, or the next time the app is opened.
     }
-  };
-  pushChain = pushChain.then(run, run);
-  return pushChain;
+  });
 }
 
 // Sending waits a few seconds after saving to disk, so a burst of changes is
@@ -1014,7 +1108,7 @@ function schedulePush() {
 // Leaving the window sends what is still owed; coming back looks for what the
 // other devices did meanwhile.
 function syncAway() {
-  if (syncCode && (syncDirty || pushTimer)) pushList();
+  if (unsent()) pushList();
 }
 
 function syncBackHere() {
@@ -1079,8 +1173,7 @@ async function startSync(code, address) {
   await invoke("set_sync_email", { email: address });
   syncCode = code;
   syncEmail = address;
-  setStamp(0);
-  setDirty(items.length > 0);
+  await forgetSync();
   setMerge(items.length > 0);
   pullList(false);
 }
@@ -1233,8 +1326,7 @@ async function forgetAccount() {
   pushTimer = null;
   syncCode = "";
   syncEmail = "";
-  setStamp(0);
-  setDirty(false);
+  await forgetSync();
   setMerge(false);
 }
 
@@ -1249,7 +1341,7 @@ async function signOut() {
   });
   if (!yes) return;
   // Anything not sent yet goes up first, so the other devices get it.
-  if (syncDirty || pushTimer) await pushList();
+  if (unsent()) await pushList();
   try {
     await forgetAccount();
   } catch {
@@ -3116,7 +3208,7 @@ if (TAURI && TAURI.window && !isAndroid) {
     let closing = false;
     win
       .onCloseRequested(async (event) => {
-        if (closing || !syncCode || (!syncDirty && !pushTimer)) return;
+        if (closing || !unsent()) return;
         closing = true;
         event.preventDefault();
         await Promise.race([pushList(), new Promise((r) => setTimeout(r, 4000))]);
