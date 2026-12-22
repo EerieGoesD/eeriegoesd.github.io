@@ -918,10 +918,21 @@
           if (fire) fire({ el, at: now, kind: "done", alert: c.alert, body: "Reached " + fin + "." });
         }
       }
+      co.tally(el, v - before);
       el.value = v;
     },
     reset(el) {
-      el.value = Number(el.cfg.initial) || 0;
+      const v = Number(el.cfg.initial) || 0;
+      if (v !== el.value) co.tally(el, v - el.value);
+      el.value = v;
+    },
+    // How many times this device changed the count and by how much in all, so
+    // a counter used on two devices adds up when they sync (main.js).
+    tally(el, by) {
+      const id = E.device;
+      if (!id) return;
+      const [n, sum] = (el.tally && el.tally[id]) || [0, 0];
+      el.tally = Object.assign({}, el.tally, { [id]: [n + 1, co.round(sum + by)] });
     },
     view(el) {
       const c = el.cfg;
@@ -1012,6 +1023,7 @@
   const IMPL = { countdown: cd, quick: cd, countup: cu, pomodoro: po, interval: iv, stopwatch: sw };
 
   const E = {
+    device: "", // this device's own name in a counter's tally, set by the page
     SEC, MIN, HOUR, DAY, TYPES, ORDER, UNIT_KEYS, RUNNABLE,
     uid, dur, addDur, durMs, isZero, fromMs, describe,
     fmtLeft, fmtElapsed, fmtUnits, fmtStopwatch, fmtTime,

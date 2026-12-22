@@ -23,6 +23,8 @@
     get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(KEY + k, v); } catch {} },
   };
+  E.device = store.get("device") || E.uid();
+  store.set("device", E.device);
   const errText = (e) => String((e && e.message) || e || "").replace(/^Error:\s*/, "");
   let devBuild = false;
 
@@ -249,6 +251,11 @@
       }
     }
     savedSync = raw && raw.sync && typeof raw.sync === "object" ? raw.sync : null;
+    // Saved by a version that kept no copy to compare with: with nothing left
+    // to send, these timers are that copy.
+    if (savedSync && !savedSync.base && savedSync.stamp && !savedSync.dirty) {
+      savedSync.base = JSON.stringify({ v: 1, boards: raw.boards, els: raw.els });
+    }
     state = sanitize(raw);
     return !text;
   }
@@ -277,7 +284,9 @@
     saveTimer = null;
     const data = JSON.stringify({
       v: 1, boards: state.boards, els: state.els, active: state.active,
-      sync: { code: cloud.code, stamp: cloud.stamp, dirty: cloud.dirty },
+      // Until the code is read at start, what the file said stays in it.
+      sync: cloud.code || !savedSync
+        ? { code: cloud.code, stamp: cloud.stamp, dirty: cloud.dirty, at: cloud.at, base: cloud.base } : savedSync,
     });
     if (!TAURI) { store.set("state", data); return Promise.resolve(); }
     return invoke("save_state", { data })
@@ -312,12 +321,14 @@
   // start, on focus and every 30 seconds while the app is on screen, in case
   // the line was down. Every upload carries the server's write time
   // this device last saw, so a stale one is refused instead of flattening a
-  // newer copy. Last writer wins; this device's copy is parked on disk first
-  // whenever it had changes not sent yet.
+  // newer copy. Changes made on both sides are joined (joinTimers): the copy
+  // this device was last in step with (cloud.base) is kept in the same file as
+  // the timers, so it is known after a restart what was changed here. Where
+  // both changed the same thing, this device's copy is parked on disk too.
   const SYNC_URL = "https://eerie-apps-sync.eeriegoesd.workers.dev/data/clock-yard";
   const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const SYNC_UNREACHABLE = "Can't reach the sync service. Check your internet connection and try again.";
-  const cloud = { code: "", stamp: 0, dirty: false, state: "off", busy: false, pushTimer: null, pending: null, note: "", noteBad: false, joining: false };
+  const cloud = { code: "", stamp: 0, dirty: false, base: "", at: 0, state: "off", busy: false, pushTimer: null, pending: null, note: "", noteBad: false, joining: false };
 
   // No 0/O or 1/I, since people read these out and type them in.
   function newSyncCode() {
@@ -356,6 +367,10 @@
   function markDirty() {
     if (!cloud.code) return;
     cloud.dirty = true;
+    cloud.at = Date.now();
+    pushSoon();
+  }
+  function pushSoon() {
     clearTimeout(cloud.pushTimer);
     cloud.pushTimer = setTimeout(() => pushNow(false), 500);
   }
@@ -437,17 +452,18 @@
         keepalive: !!keepalive,
       });
       if (res.status === 409) {
-        // Another device wrote first: take its copy, keeping this one on disk.
+        // Another device wrote first: its changes and these are joined.
         const body = await res.json();
         cloud.busy = false;
-        await takeServer(body.data, body.updatedAt, true);
-        showSnack("Your other device had newer changes, so that version was loaded.");
+        await takeServer(body.data, body.updatedAt);
+        if (!cloud.pending) showSnack("Joined with the changes from your other device.");
         setCloudState("idle");
         return;
       }
       if (!res.ok) throw new Error(String(res.status));
       const body = await res.json();
       cloud.stamp = body.updatedAt;
+      cloud.base = sent;
       // Changed again while this was on its way: that goes up next.
       if (syncPayload() === sent) cloud.dirty = false;
       scheduleSave();
@@ -476,7 +492,7 @@
         if (!res.ok) throw new Error(String(res.status));
         const body = await res.json();
         cloud.busy = false;
-        if (body.updatedAt !== cloud.stamp) await takeServer(body.data, body.updatedAt, false);
+        if (body.updatedAt !== cloud.stamp) await takeServer(body.data, body.updatedAt);
         setCloudState("idle");
       }
     } catch {
@@ -487,6 +503,7 @@
     // Nothing up there yet: this device's timers go online.
     if (empty) {
       cloud.stamp = 0;
+      cloud.base = "";
       cloud.dirty = true;
       pushNow(false);
     }
@@ -496,19 +513,186 @@
   // is open waits until it closes.
   const syncWaits = () => sheetCtx && sheetCtx.kind === "boards";
 
-  async function takeServer(text, stamp, refused) {
+  // ---------------------------------------- joining two devices' changes
+  // Three copies: the one this device was last in step with (base), this
+  // device's (mine) and the other device's (theirs). A timer changed on one
+  // side comes from that side, one changed on both is put together, and one
+  // changed here and deleted there is kept (join.js).
+  const RUN_KEYS = ["run", "laps", "value", "hist", "log", "results", "tally"];
+  const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys)
+    : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
+  const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+
+  // A copy as it stands now: what its timers did by themselves since it was
+  // saved is worked out first, so that never counts as a change.
+  function copyNow(text, now) {
+    const s = sanitize(JSON.parse(text));
+    for (const el of Object.values(s.els)) E.tick(el, now, () => {});
+    return sortKeys(JSON.parse(JSON.stringify({ boards: s.boards, els: s.els })));
+  }
+
+  // When something was last pressed on a timer. A reset is only in its
+  // history, a lap only in its laps.
+  function lastPress(el) {
+    let at = el.log.length ? el.log[0].t : 0;
+    const stop = el.hist.find((x) => x.result !== "Finished" && x.result !== "Work session");
+    if (stop) at = Math.max(at, stop.end);
+    if (el.type === "stopwatch" && el.run.st === "running" && el.laps.length) at = Math.max(at, el.run.origin + el.laps[el.laps.length - 1]);
+    return at;
+  }
+
+  // The runs, presses and measurements of both, newest first. Cleared on one
+  // side, only what the other added since stays.
+  function joinPast(base, win, other, key, time, skip) {
+    const had = new Set((base ? base[key] : []).map((x) => JSON.stringify(x)));
+    const old = (x) => had.has(JSON.stringify(x));
+    const cleared = (el) => base && base.log.length + base.hist.length > 0
+      && !["log", "hist"].some((k) => el[k].some((x) => base[k].some((y) => sameJson(x, y))));
+    const out = cleared(other) ? win[key].filter((x) => !old(x)) : win[key].slice();
+    for (const x of other[key]) if (!old(x) && !skip(x) && !out.some((y) => sameJson(x, y))) out.push(x);
+    return out.sort((a, b) => b[time] - a[time]).slice(0, 50);
+  }
+
+  // What one copy's tally holds that the other's does not, and both together.
+  function tallyMore(a, b) {
+    let more = 0;
+    for (const [id, [n, sum]] of Object.entries(a || {})) {
+      const [had, was] = (b && b[id]) || [0, 0];
+      if (n > had) more += sum - was;
+    }
+    return more;
+  }
+  function joinTally(a, b) {
+    const out = { ...b };
+    for (const [id, t] of Object.entries(a || {})) if (!out[id] || t[0] > out[id][0]) out[id] = t;
+    return Object.keys(out).length ? { tally: sortKeys(out) } : {};
+  }
+  // A counter used on both devices counts both.
+  function joinCount(el, base, mine, theirs, mineWins) {
+    if (mine.value === theirs.value && sameJson(mine.tally, theirs.tally)) return mine.value;
+    if (!base && !mine.tally && !theirs.tally) return mineWins ? mine.value : theirs.value;
+    // Counted here by a version that kept no tally.
+    const untold = base ? mine.value - base.value - tallyMore(mine.tally, base.tally) : 0;
+    let v = theirs.value + tallyMore(mine.tally, theirs.tally) + untold;
+    const first = Number(el.cfg.initial) || 0;
+    const side = base ? Math.sign(base.value - first) : 0;
+    // Put back to the start on both: counted on from there.
+    if (side && (v - first) * side < 0 && (mine.value - first) * side >= 0 && (theirs.value - first) * side >= 0) v = mine.value + theirs.value - first;
+    const last = el.cfg.final === null || el.cfg.final === "" || el.cfg.final === undefined ? NaN : Number(el.cfg.final);
+    if (Number.isFinite(last) && last !== first && (v - last) * Math.sign(last - first) > 0) v = last;
+    return Math.round(v * 1e6) / 1e6;
+  }
+
+  // One timer used on both devices: it runs on as the last press left it, and
+  // the history of both is kept.
+  function joinRun(el, base, mine, theirs, mineWins, clash) {
+    const run = (x) => [x.run, x.laps];
+    let win = theirs;
+    if (!sameJson(run(mine), run(theirs)) && !(base && sameJson(run(mine), run(base)))) {
+      if (base && sameJson(run(theirs), run(base))) win = mine;
+      else {
+        const [a, b] = [lastPress(mine), lastPress(theirs)];
+        win = a === b ? (mineWins ? mine : theirs) : a > b ? mine : theirs;
+        clash();
+      }
+    }
+    const other = win === mine ? theirs : mine;
+    // A run that goes on after all was not stopped or finished.
+    const goesOn = ["running", "paused", "waiting"].includes(win.run.st) ? win.run.startedAt : null;
+    const out = {
+      run: win.run, laps: win.laps,
+      hist: joinPast(base, win, other, "hist", "end", (x) => goesOn !== null && x.start === goesOn),
+      log: joinPast(base, win, other, "log", "t", () => false),
+      results: joinPast(base, win, other, "results", "at", (x) => goesOn !== null && x.at === goesOn),
+      value: joinCount(el, base, mine, theirs, mineWins),
+      ...joinTally(mine.tally, theirs.tally),
+    };
+    if (goesOn !== null && other.run.startedAt === goesOn && other.laps.length) {
+      out.laps = [...new Set([...win.laps, ...other.laps])].sort((a, b) => a - b);
+    }
+    return out;
+  }
+
+  // Three texts in, the joined boards and timers out. Without a base nothing
+  // is taken as deleted.
+  function joinTimers(baseText, mineText, theirsText, mineWins, now) {
+    const [base, mine, theirs] = [baseText, mineText, theirsText].map((t) => (t ? copyNow(t, now) : null));
+    let clashes = 0;
+    const rowsOf = (c) => {
+      const copy = Join.emptyCopy();
+      const placed = new Set();
+      for (const { items, ...board } of c.boards) {
+        // The board every new device starts with, never used, is not a second one.
+        if (!base && c === mine && c.boards.length === 1 && !items.length && board.name === "Main") continue;
+        const key = "board " + board.id;
+        Join.addRow(copy, key, board, { under: "#boards" });
+        for (const id of items) {
+          if (placed.has(id)) continue;
+          placed.add(id);
+          const el = { ...c.els[id] };
+          const live = JSON.stringify(pick(el, RUN_KEYS));
+          for (const k of RUN_KEYS) delete el[k];
+          Join.addRow(copy, id, { ...el, live }, { under: key });
+        }
+      }
+      return copy;
+    };
+    const rules = { mineWins, quiet: ["view", "sort", "filter", "live"] };
+    const joined = Join.joinCopies(base && rowsOf(base), rowsOf(mine), rowsOf(theirs), rules);
+    const out = { v: 1, boards: [], els: {} };
+    for (const [key, row] of Join.rowsIn(joined.copy, "#boards")) {
+      const items = [];
+      for (const [id, one] of Join.rowsIn(joined.copy, key)) {
+        const { live, ...el } = one.data;
+        const [b, m, t] = [base && base.els[id], mine.els[id], theirs.els[id]];
+        out.els[id] = { ...el, ...(m && t ? joinRun(el, b, m, t, mineWins, () => clashes++) : JSON.parse(live)) };
+        items.push(id);
+      }
+      out.boards.push({ ...row.data, items });
+    }
+    const same = (a, text) => sameJson(copyNow(JSON.stringify(a), now), copyNow(text, now));
+    return { data: out, clashes: joined.clashes + clashes, news: !same(out, theirsText) };
+  }
+
+  // Whether this device's timers differ from the copy it was last in step with.
+  function changedSince(baseText) {
+    const now = Date.now();
+    return !sameJson(copyNow(syncPayload(), now), copyNow(baseText, now));
+  }
+
+  // The other device's copy comes in: joined with what was changed here, or
+  // in place of it (replace) when a code was just typed in.
+  async function takeServer(text, stamp, replace) {
     let raw = null;
     try { raw = JSON.parse(text); } catch { return; }
-    if (syncWaits()) { cloud.pending = { text, stamp, refused }; return; }
-    if ((cloud.dirty || refused) && TAURI) {
-      await invoke("park_conflict", { data: syncPayload() }).catch(() => {});
-    }
-    const active = state.active;
-    state = sanitize({ ...raw, active });
-    cloud.stamp = stamp;
-    cloud.dirty = false;
-    // Whatever already happened in that copy is caught up on quietly.
+    if (syncWaits()) { cloud.pending = { text, stamp }; return; }
     const now = Date.now();
+    const before = syncPayload();
+    let park = !!replace && Object.keys(state.els).length > 0;
+    let news = false;
+    if (!replace && (cloud.base || cloud.dirty)) {
+      const joined = joinTimers(cloud.base, before, text, cloud.at > stamp, now);
+      raw = joined.data;
+      park = joined.clashes > 0;
+      news = joined.news;
+    }
+    const was = state;
+    state = sanitize({ ...raw, active: was.active });
+    // The same timers and boards as before, so an open sheet or an Undo still
+    // works on them.
+    const keep = (old, now) => {
+      if (!old) return now;
+      for (const k of Object.keys(old)) if (!(k in now)) delete old[k];
+      return Object.assign(old, now);
+    };
+    for (const id of Object.keys(state.els)) state.els[id] = keep(was.els[id], state.els[id]);
+    state.boards = state.boards.map((b) => keep(was.boards.find((x) => x.id === b.id), b));
+    cloud.stamp = stamp;
+    cloud.base = text;
+    cloud.dirty = news;
+    if (news) pushSoon();
+    // Whatever already happened in that copy is caught up on quietly.
     for (const el of Object.values(state.els)) E.tick(el, now, () => {});
     for (const id of [...ringing.keys()]) if (!state.els[id]) dismissRing(id);
     const openId = detail ? detail.el.id : null;
@@ -518,11 +702,13 @@
       else closeSheet();
     }
     persist(true);
+    if (park && TAURI) await invoke("park_conflict", { data: before }).catch(() => {});
   }
   function applyPendingSync() {
     const p = cloud.pending;
     cloud.pending = null;
-    if (p) takeServer(p.text, p.stamp, p.refused);
+    // Older than what came in or went up since: nothing to take.
+    if (p && p.stamp > cloud.stamp) takeServer(p.text, p.stamp);
   }
 
   async function turnSyncOn() {
@@ -534,6 +720,7 @@
     }
     cloud.code = code;
     cloud.stamp = 0;
+    cloud.base = "";
     cloud.dirty = true;
     syncNote("");
     await pushNow(false);
@@ -562,9 +749,10 @@
     cloud.stamp = 0;
     cloud.joining = false;
     // This device's own timers are parked on disk before they are replaced.
-    cloud.dirty = Object.keys(state.els).length > 0;
+    cloud.base = "";
+    cloud.dirty = false;
     cloud.note = "";
-    await takeServer(body.data, body.updatedAt, false);
+    await takeServer(body.data, body.updatedAt, true);
     setCloudState("idle");
     liveSync();
     showSnack("Synced. These are the timers from your other device.");
@@ -586,7 +774,8 @@
     }
     await saveSyncCode("").catch(() => {});
     clearTimeout(cloud.pushTimer);
-    Object.assign(cloud, { code: "", stamp: 0, dirty: false, pending: null, note: "" });
+    Object.assign(cloud, { code: "", stamp: 0, dirty: false, base: "", at: 0, pending: null, note: "" });
+    savedSync = null;
     liveSync();
     scheduleSave();
     setCloudState("off");
@@ -632,7 +821,8 @@
     if (cloud.dirty) await pushNow(false);
     await saveSyncCode("").catch(() => {});
     clearTimeout(cloud.pushTimer);
-    Object.assign(cloud, { code: "", stamp: 0, dirty: false, pending: null, note: "", state: "off" });
+    Object.assign(cloud, { code: "", stamp: 0, dirty: false, base: "", at: 0, pending: null, note: "", state: "off" });
+    savedSync = null;
     liveSync();
     for (const id of [...ringing.keys()]) dismissRing(id);
     state = sanitize(null);
@@ -3233,12 +3423,29 @@
   });
 
   // ------------------------------------------------------------ start
+  // Where syncing had got to when the app was last closed.
+  function restoreSync() {
+    if (!cloud.code || !savedSync || savedSync.code !== cloud.code) return;
+    cloud.stamp = Number(savedSync.stamp) || 0;
+    cloud.base = typeof savedSync.base === "string" ? savedSync.base : "";
+    cloud.at = Number(savedSync.at) || 0;
+    cloud.dirty = !!savedSync.dirty;
+    // Changed in the file itself while the app was closed.
+    if (!cloud.dirty && cloud.base && changedSince(cloud.base)) {
+      cloud.dirty = true;
+      cloud.at = Date.now();
+    }
+  }
+
   async function boot() {
     try { devBuild = (await invoke("dev_build")) === true; } catch { devBuild = false; }
     invoke("app_version").then((v) => { appVersionStr = v; updateBrandSub(); }).catch(() => {});
     applyMetrics(metricsOn);
     const firstRun = await loadState();
-    if (WEB) cloud.code = await loadSyncCode();
+    if (WEB) {
+      cloud.code = await loadSyncCode();
+      restoreSync();
+    }
     // Catch up on everything that happened while the app was closed.
     const now = Date.now();
     for (const el of Object.values(state.els)) E.tick(el, now, () => {});
@@ -3246,12 +3453,11 @@
     doSync();
     setInterval(tickAll, 250);
     await initLicensing();
-    cloud.code = await loadSyncCode();
+    if (!WEB) {
+      cloud.code = await loadSyncCode();
+      restoreSync();
+    }
     if (cloud.code) {
-      if (savedSync && savedSync.code === cloud.code) {
-        cloud.stamp = Number(savedSync.stamp) || 0;
-        cloud.dirty = !!savedSync.dirty;
-      }
       cloud.state = "idle";
       pullNow();
       liveSync();
