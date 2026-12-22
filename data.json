@@ -254,7 +254,8 @@
       "store": "",
       "google-drive": "",
       "report": "",
-      "suggest": ""
+      "suggest": "",
+      "huawei": "https://appgallery.huawei.com/app/C120249559"
     },
     {
       "categoryKey": "apps",
@@ -769,7 +770,8 @@
       "google-drive": "",
       "report": "",
       "suggest": "",
-      "ios": "https://apps.apple.com/us/app/taskyard/id6814108556"
+      "ios": "https://apps.apple.com/us/app/taskyard/id6814108556",
+      "huawei": "https://appgallery.huawei.com/app/C120205517"
     },
     {
       "categoryKey": "contacts",
@@ -5205,7 +5207,7 @@
       "ios": "",
       "macos": "",
       "microsoft": "https://apps.microsoft.com/detail/9P9279N3K6HP?hl=en-us&gl=PT&ocid=pdpshare",
-      "huawei": "",
+      "huawei": "https://appgallery.huawei.com/app/C120206019",
       "github": "",
       "chrome": "",
       "steam": "",
