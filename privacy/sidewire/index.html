@@ -28,12 +28,12 @@
 <body>
   <div class="container">
     <h1>Privacy Policy</h1>
-    <p class="muted">Last updated: October 27, 2026</p>
+    <p class="muted">Last updated: December 23, 2026</p>
 
     <p>SideWire is a message and file transfer tool for moving content between your own devices. This policy explains what data is processed when you use the app, particularly when using Remote mode via the SideWire relay server. It applies to all components published by EERIE under the SideWire name.</p>
 
     <h2>Local Mode (Same Wi-Fi)</h2>
-    <p>When using Local mode, <strong>no data leaves your local network</strong>. All communication happens directly between your devices over your router. No data is sent to any external server, and SideWire does not collect, store, or transmit any information to us. Files received by a device are stored, encrypted, in a temporary folder on that device and are automatically deleted after about an hour.</p>
+    <p>When using Local mode, <strong>no data leaves your local network</strong>. All communication happens directly between your devices over your router. None of your messages or files are sent to any external server. The only thing the app checks online is the trial and the purchase, described below. Files received by a device are stored, encrypted, in a temporary folder on that device and are automatically deleted after about an hour.</p>
 
     <h2>Remote Mode (Relay Server)</h2>
     <p>When using Remote mode, your device connects to the SideWire relay server at <code>sidewire-relay.eeriegoesd.workers.dev</code>, hosted on Cloudflare, so that devices that are not on the same network can reach each other. Older versions of the app connect to the previous relay at <code>sidewire-relay.fly.dev</code>, hosted on Fly.io, which processes the same data in the same way, except that it keeps room data in memory instead of in storage.</p>
@@ -45,8 +45,12 @@
       <li><strong>Room code</strong> - The room identifier is stored while the room is active.</li>
       <li><strong>Messages</strong> - Text messages are stored as encrypted data the server cannot read, in the room's storage, while the room exists. They are deleted when the host leaves or disconnects.</li>
       <li><strong>Files</strong> - File contents and file names are encrypted on your device, so the relay only ever handles data it cannot read. The encrypted file is kept in the room's storage while the room is open, so devices that join later can still receive it, and is deleted when the room closes. Only the file size (never the name) is logged, for abuse prevention.</li>
-      <li><strong>Subscription check (Android)</strong> - When an Android device hosts a Remote room, the app sends its Google Play purchase token to the relay, which asks Google Play whether the Remote subscription is active. The answer is held in memory for up to 5 minutes and is not stored.</li>
+      <li><strong>Subscription check</strong> - When you host a Remote room, the app sends the store's proof of your Remote subscription to the relay: a purchase token (Google Play), a purchase record signed by Huawei (AppGallery) or a key from the Microsoft Store. The relay checks it with that store. The answer is held in memory for up to 5 minutes and is not stored.</li>
     </ul>
+
+    <h2>Free Trial and Purchase</h2>
+    <p>SideWire has a free trial and then one payment to keep the app. Hosting Remote rooms is a separate monthly or yearly subscription. Everything is sold and charged by the store you got the app from: the Microsoft Store, Google Play, HUAWEI AppGallery or Apple&#39;s App Store. We never receive your name, your payment details or your store account.</p>
+    <p>On Windows and on Apple devices the store keeps track of the trial. On Android the trial is 15 days in the Google Play version and 7 days in the AppGallery version, and the date it started is kept on a server we run on Cloudflare, so that it cannot be restarted by reinstalling the app. It is stored next to a one-way hash made on your phone from the identifier Android gives this app (the Android ID). The Android ID itself never leaves your phone, and the hash cannot be turned back into it. The record holds nothing else and is used for nothing except the trial.</p>
 
     <h2>Data Retention</h2>
     <ul>
@@ -60,7 +64,7 @@
     <p>IP logging is used solely for abuse prevention - detecting and rate-limiting clients that send excessive traffic or try to disrupt the service. We do not sell, share, or use IP data for any other purpose.</p>
 
     <h2>Third-Party Services</h2>
-    <p>The relay server is hosted on <strong>Cloudflare</strong>, and Cloudflare's privacy policy applies to their infrastructure. See <a href="https://www.cloudflare.com/privacypolicy/" target="_blank">Cloudflare Privacy Policy</a>. Older versions of the app use the previous relay on <strong>Fly.io</strong>, where Fly.io's privacy policy applies. See <a href="https://fly.io/legal/privacy-policy/" target="_blank">Fly.io Privacy Policy</a>. Android subscriptions are handled by <strong>Google Play</strong>. See <a href="https://policies.google.com/privacy" target="_blank">Google Privacy Policy</a>. The relay is open source and can be self-hosted if you prefer to run your own.</p>
+    <p>The relay server is hosted on <strong>Cloudflare</strong>, and Cloudflare's privacy policy applies to their infrastructure. See <a href="https://www.cloudflare.com/privacypolicy/" target="_blank">Cloudflare Privacy Policy</a>. Older versions of the app use the previous relay on <strong>Fly.io</strong>, where Fly.io's privacy policy applies. See <a href="https://fly.io/legal/privacy-policy/" target="_blank">Fly.io Privacy Policy</a>. Purchases are handled by the store you got the app from, under that store's own privacy policy. For Google Play, see <a href="https://policies.google.com/privacy" target="_blank">Google Privacy Policy</a>. The relay is open source and can be self-hosted if you prefer to run your own.</p>
 
     <h2>Your Rights (GDPR / CCPA)</h2>
     <p>Depending on your jurisdiction, you may have the right to request access to data about you, request its deletion, or object to processing. SideWire has no user accounts and does not keep personal data after a room closes: room data is erased when the room closes, and the only remaining records are short-lived operational logs (up to about 7 days) and, for an IP address banned for abuse, the ban list. If you have concerns, contact us below.</p>
