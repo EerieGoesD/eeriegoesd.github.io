@@ -807,17 +807,22 @@
       flex: none
     }
 
-    /* Download: an icon at the right end of the row, as tall as the play
-       button, so a sample stays one line high. */
+    /* Download: an icon right beside the name, as tall as the play button, so
+       a sample stays one line high. The name's column has a least width, so
+       the icons stand in one line down the page. */
+    .sub-categories .track:has(.track-dl) {
+      grid-template-columns: 44px minmax(124px, auto) 1fr
+    }
+
     .sub-categories .track-dl {
       grid-column: 3;
       grid-row: 1 / span 2;
-      justify-self: end;
+      justify-self: start;
       width: 44px;
       height: 44px;
       display: flex;
       align-items: center;
-      justify-content: flex-end;
+      justify-content: center;
       color: rgb(var(--accent-rgb));
       -webkit-tap-highlight-color: transparent;
       transition: color .2s
