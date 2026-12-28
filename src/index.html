@@ -807,6 +807,33 @@
       flex: none
     }
 
+    /* Download: an icon at the right end of the row, as tall as the play
+       button, so a sample stays one line high. */
+    .sub-categories .track-dl {
+      grid-column: 3;
+      grid-row: 1 / span 2;
+      justify-self: end;
+      width: 44px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      color: rgb(var(--accent-rgb));
+      -webkit-tap-highlight-color: transparent;
+      transition: color .2s
+    }
+
+    .sub-categories .track-dl svg {
+      width: 22px;
+      height: 22px;
+      fill: currentColor
+    }
+
+    .sub-categories .track-dl:hover,
+    .sub-categories .track-dl:active {
+      color: rgb(var(--accent2-rgb))
+    }
+
     /* Held back: made for someone, listen only until that is settled. */
     .sub-categories .track-held {
       grid-column: 3;
@@ -1515,7 +1542,7 @@
         return r.width ? (x - r.left) / r.width : 0
       };
       card.addEventListener("pointerdown", ev => {
-        if (NOW !== card || ev.target.closest(".play-btn, .pill")) return;
+        if (NOW !== card || ev.target.closest(".play-btn, .pill, .track-dl")) return;
         on = true;
         if (card.setPointerCapture) {
           try { card.setPointerCapture(ev.pointerId) } catch (e) {}
@@ -1626,8 +1653,19 @@
       } else if (Array.isArray(item.downloads) && item.downloads.length) {
         const lk = document.createElement("div");
         lk.classList.add("track-links");
-        item.downloads.forEach(dl => lk.appendChild(makePill(dl.label, dl.url)));
-        card.appendChild(lk)
+        item.downloads.forEach(dl => {
+          const b = makePill(dl.label, dl.url);
+          if (dl.label !== "Download WAV") {
+            lk.appendChild(b);
+            return
+          }
+          b.className = "track-dl";
+          b.lastChild.remove();
+          b.title = dl.label;
+          b.setAttribute("aria-label", "Download " + item.name + " as WAV");
+          card.appendChild(b)
+        });
+        if (lk.firstChild) card.appendChild(lk)
       }
       return card
     }
